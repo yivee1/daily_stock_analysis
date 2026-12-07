@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+from email.utils import parsedate_to_datetime
 from contextlib import closing
 from datetime import date, datetime, time, timezone
 from math import inf
@@ -45,6 +46,20 @@ def adapt(payload, day, received):
                    received=received, source_time=ts.isoformat())
 
 
+def retry_delay(attempt, retry_after=None, now=None):
+    backoff = float(min(120, 2 ** attempt))
+    if retry_after is None:
+        return backoff
+    try:
+        delay = int(retry_after)
+    except ValueError:
+        try:
+            delay = (parsedate_to_datetime(retry_after) - (now or datetime.now(timezone.utc))).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            return backoff
+    return max(delay, backoff)
+
+
 def main():
     import exchange_calendars as xcals
 
@@ -52,9 +67,13 @@ def main():
     parser.add_argument("database", type=Path)
     parser.add_argument("start", type=date.fromisoformat)
     parser.add_argument("--max-requests", type=int, default=1)
+    parser.add_argument("--max-retries", type=int, default=3)
+    parser.add_argument("--attempt-log", type=Path, help="Append sanitized JSON request metrics")
     args = parser.parse_args()
     if not 1 <= args.max_requests <= 250:
         parser.error("--max-requests must be in 1..250")
+    if not 0 <= args.max_retries <= 5:
+        parser.error("--max-retries must be in 0..5")
     key = os.environ.get("MASSIVE_API_KEY")
     if not key:
         parser.exit(2, "未配置 MASSIVE_API_KEY，没有发送请求。\n")
@@ -64,17 +83,47 @@ def main():
                            release=time(20, 15))
         checkpoint = {row[0] for row in db.execute("SELECT session FROM completed_batch WHERE provider=?",
                                                   (PROVIDER,))}
-        for day in [day for day in reversed(pending) if day not in checkpoint][:args.max_requests]:
-            sleep(max(0, next_request - monotonic()))
-            next_request = monotonic() + 13
-            try:
-                payload = request_day(day, key)
-                print(day, store(db, PROVIDER, adapt(payload, day, datetime.now(timezone.utc).isoformat()),
-                                 complete_on=day), flush=True)
-            except HTTPError as exc:
-                parser.exit(1, f"{day}: HTTP {exc.code}，已停止本轮并保留之前的检查点。\n")
-            except (URLError, ValueError, KeyError, TypeError):
-                parser.exit(1, f"{day}: 传输或数据验证失败，已保留之前的检查点。\n")
+        requests = 0
+        for day in (day for day in reversed(pending) if day not in checkpoint):
+            for attempt in range(args.max_retries + 1):
+                if requests >= args.max_requests:
+                    return
+                sleep(max(0, next_request - monotonic()))
+                started = monotonic()
+                next_request = started + 13
+                requests += 1
+                result = dict(provider=PROVIDER, session=day, attempt=attempt + 1, state="failed")
+                delay = None
+                try:
+                    payload = request_day(day, key)
+                    result["returned_rows"] = payload.get("resultsCount")
+                    received = datetime.now(timezone.utc).isoformat()
+                    count = store(db, PROVIDER, adapt(payload, day, received), complete_on=day)
+                    result.update(state="committed", stored_rows=count, http_status=200)
+                    print(day, count, flush=True)
+                except HTTPError as exc:
+                    result["http_status"] = exc.code
+                    if exc.code == 429 or 500 <= exc.code <= 599:
+                        delay = retry_delay(attempt + 1, exc.headers.get("Retry-After") if exc.headers else None)
+                except (URLError, TimeoutError, ConnectionError) as exc:
+                    result["reason"] = type(exc).__name__
+                    delay = retry_delay(attempt + 1)
+                except (ValueError, KeyError, TypeError) as exc:
+                    result["reason"] = type(exc).__name__
+                finally:
+                    result.update(elapsed_seconds=round(monotonic() - started, 3),
+                                  logged_at=datetime.now(timezone.utc).isoformat())
+                    if delay is not None:
+                        result["retry_after_seconds"] = delay
+                    if args.attempt_log:
+                        with args.attempt_log.open("a", encoding="utf-8") as log:
+                            log.write(json.dumps(result) + "\n")
+                if result["state"] == "committed":
+                    break
+                if delay is None or delay > 300 or attempt == args.max_retries or requests >= args.max_requests:
+                    detail = result.get("http_status", result.get("reason", "unknown"))
+                    parser.exit(1, f"{day}: {detail}，已保留之前的检查点。\n")
+                next_request = max(next_request, monotonic() + delay)
 
 
 if __name__ == "__main__":

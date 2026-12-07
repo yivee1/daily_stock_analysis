@@ -53,3 +53,13 @@ class DailyStoreTest(unittest.TestCase):
         del bars[days[-2]]
         with self.assertRaisesRegex(ValueError,"session is missing"):
             evaluate(days,bars)
+
+    def test_rate_limit_delay_honors_retry_after(self):
+        from datetime import datetime, timezone
+
+        from massive_daily import retry_delay
+
+        now = datetime(2026, 12, 7, 0, 0, tzinfo=timezone.utc)
+        self.assertEqual(retry_delay(1, "40"), 40)
+        self.assertEqual(retry_delay(2, "Mon, 07 Dec 2026 00:01:00 GMT", now), 60)
+        self.assertEqual(retry_delay(3, "invalid"), 8)

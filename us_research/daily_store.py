@@ -2,7 +2,7 @@
 import csv
 import math
 import sqlite3
-from collections import defaultdict
+from itertools import groupby
 from contextlib import closing
 from datetime import date, datetime, timezone
 
@@ -81,26 +81,30 @@ def scan_input(db, provider, expected, directory, output, minimum=21):
     symbols = {row["symbol"] for row in records}
     if len(symbols) != len(records):
         raise ValueError("Directory contains duplicate symbols")
-    present = defaultdict(list)
     allowed = set(expected)
-    for row in db.execute("SELECT * FROM bars WHERE provider=? AND session BETWEEN ? AND ? ORDER BY session",
-                          (provider, expected[0], expected[-1])):
-        if row[2] in symbols and row[1] in allowed:
-            present[row[2]].append(row)
-    clean = {}
     fully_covered = 0
-    for symbol, rows in present.items():
-        dates = {row[1] for row in rows}
-        if set(expected).issubset(dates) and len({row[9] for row in rows}) == 1:
-            fully_covered += 1
-        recent = [row for row in rows if row[1] >= expected[-minimum]]
-        if [row[1] for row in recent] == expected[-minimum:] and len({row[9] for row in recent}) == 1:
-            clean[symbol] = recent
+    valid_latest = 0
+    scan_ready = 0
+    query = db.execute(
+        "SELECT session,symbol,open,high,low,close,volume,adjustment FROM bars "
+        "WHERE provider=? AND session BETWEEN ? AND ? ORDER BY symbol,session",
+        (provider, expected[0], expected[-1]),
+    )
     with output.open("w", encoding="utf-8", newline="") as data:
         writer = csv.writer(data)
         writer.writerow(("date", "symbol", *FIELDS, "source"))
-        for symbol in sorted(clean):
-            writer.writerows((row[1], row[2], *row[3:8], row[0]) for row in clean[symbol])
-    return dict(listing_snapshot=len(symbols), target_session=expected[-1], valid_latest=sum(
-        rows[-1][1] == expected[-1] for rows in present.values()), scan_ready=len(clean),
+        for symbol, group in groupby(query, key=lambda row: row[1]):
+            if symbol not in symbols:
+                continue
+            rows = [row for row in group if row[0] in allowed]
+            if not rows:
+                continue
+            valid_latest += rows[-1][0] == expected[-1]
+            if [row[0] for row in rows] == expected and len({row[-1] for row in rows}) == 1:
+                fully_covered += 1
+            recent = [row for row in rows if row[0] >= expected[-minimum]]
+            if [row[0] for row in recent] == expected[-minimum:] and len({row[-1] for row in recent}) == 1:
+                writer.writerows((*row[:-1], provider) for row in recent)
+                scan_ready += 1
+    return dict(listing_snapshot=len(symbols), target_session=expected[-1], valid_latest=valid_latest, scan_ready=scan_ready,
         target_history_sessions=len(expected), target_history_complete=fully_covered)
