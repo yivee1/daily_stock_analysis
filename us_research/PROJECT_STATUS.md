@@ -33,3 +33,4 @@ python -m unittest discover -s us_research -v
 - 本机联网端到端导入 11,739 个证券。不完整下载被拒绝，完整下载成功入库。
 - [目录工作流](https://github.com/yivee1/daily_stock_analysis/actions/runs/47829736998) 通过并上传目录覆盖统计。[离线工作流](https://github.com/yivee1/daily_stock_analysis/actions/runs/47829736401) 通过。上述记录对应加入 Tiger 探针前的提交。
 - Tiger 权限探针只调用 SDK 的 get_quote_permission，初始化时关闭设备占用。仅打印已识别权限是否出现在响应中，出现并不表示权限仍有效。探针可运行命令为 `python us_research/tiger_permissions.py /private/path/tiger_openapi_config.properties`。只读接口的合成测试已通过。缺少本地 SDK 与认证文件，真实权限尚未验证。
+- 已在项目虚拟环境安装并导入 Tiger SDK 3.9.5，确认探针构造参数匹配。仍缺少本地账户配置文件。已安装 yfinance 1.8.0，真实小批量请求返回限流，本次未生成行情 CSV。

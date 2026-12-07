@@ -35,6 +35,7 @@ def main():
     parser.add_argument("--limit", type=int, default=25, choices=range(1, 101), metavar="1..100")
     args = parser.parse_args()
     import yfinance
+    from yfinance.exceptions import YFRateLimitError
 
     groups = defaultdict(list)
     with args.directory.open(encoding="utf-8", newline="") as data:
@@ -49,7 +50,10 @@ def main():
         return yfinance.Ticker(symbol).history(period="3mo", interval="1d", prepost=False,
                                                auto_adjust=True, timeout=10)
 
-    rows = collect(selected, download, datetime.now(timezone.utc))
+    try:
+        rows = collect(selected, download, datetime.now(timezone.utc))
+    except YFRateLimitError:
+        parser.exit(1, "Yahoo Finance 限流，本次未发布新行情。请使用已授权数据或稍后重试。\n")
     if not rows:
         raise SystemExit("No completed historical bars received; prior output was not replaced")
     with args.output.open("x", encoding="utf-8", newline="") as data:
