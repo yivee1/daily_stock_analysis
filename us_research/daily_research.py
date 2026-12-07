@@ -33,15 +33,19 @@ def history_coverage(db, dates, universe):
     missing_days = set(dates)
     receipts = []
     rows = 0
+    distinct = 0
+    historical_matched = 0
     query = db.execute("SELECT symbol,session FROM bars WHERE provider=? ORDER BY symbol,session", (PROVIDER,))
     for symbol, group in groupby(query,key=lambda row:row[0]):
         days = [r[1] for r in group]
         rows += len(days)
+        distinct += 1
         missing_days.difference_update(days)
         if days[-1]==dates[-1]:
             last_symbols.add(symbol)
         if symbol not in universe:
             continue
+        historical_matched += 1
         total.update(w for w in HORIZONS if len(days)>=w)
         continuous = 0
         for a,b in zip(reversed(days),reversed(dates)):
@@ -64,7 +68,8 @@ def history_coverage(db, dates, universe):
                 latest_match_rate=len(last_symbols & universe)/len(universe),
                 latest_extra_symbols=sorted(extras),latest_unmatched_symbols=sorted(unmatched),
                 tentative_separator_aliases=tentative,applied_aliases=0,
-                stored_rows=rows,requests_committed=len(receipts),history_thresholds={
+                stored_rows=rows,distinct_historical_symbols=distinct,historical_symbols_matching_directory=historical_matched,
+                requests_committed=len(receipts),history_thresholds={
                     str(w):dict(valid_count=total[w],consecutive_to_latest=trailing[w]) for w in HORIZONS},
                 oldest_completed=receipts[0]["session"] if receipts else None,
                 latest_completed=receipts[-1]["session"] if receipts else None,
@@ -136,7 +141,9 @@ def main():
     args = parser.parse_args()
     calendar=xcals.get_calendar("XNYS")
     now=datetime.now(timezone.utc)
-    days=sessions(calendar,now,(now.date()-timedelta(days=740)).isoformat(),release=time(20,15))
+    today=now.astimezone(calendar.tz).date()
+    plan_start=today.replace(year=today.year-2,day=28 if today.month==2 and today.day==29 else today.day)
+    days=sessions(calendar,now,plan_start.isoformat(),release=time(20,15))
     with args.directory.open(encoding="utf-8",newline="") as stream:
         listings={r["symbol"]:r for r in csv.DictReader(stream)}
     if not listings:
@@ -188,7 +195,11 @@ def main():
         lines.extend(f"| {name} | {len(pool):,} |" for name,pool in pools.items())
         lines.extend(["","重点观察 "+("、".join(focus) or "无")+"。个股行业、AI、实时行情及可执行价格未验证。"])
         (args.output/"LATEST_MARKET_RESEARCH.md").write_text("\n".join(lines)+"\n",encoding="utf-8")
-        dump(args.output/"DATABASE_QUALITY_REPORT.json",dict(database_check=db.execute("PRAGMA quick_check").fetchone()[0],
+        table = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='bar_details'").fetchone()
+        detail_counts = db.execute("SELECT count(vwap),count(transaction_count) FROM bar_details WHERE provider=?",
+                                   (PROVIDER,)).fetchone() if table else (0,0)
+        dump(args.output/"DATABASE_QUALITY_REPORT.json",dict(native_vwap_rows=detail_counts[0],
+             native_trade_count_rows=detail_counts[1],database_check=db.execute("PRAGMA quick_check").fetchone()[0],
              bytes=args.database.stat().st_size,flags_large_move_pairs=anomalies,
              anomalies_disposition="flagged for reconciliation; no imputation; exploratory labels only",
              publication_delay_seconds=None, equity_type_counter=dict(Counter(r["kind"] for r in listings.values())),

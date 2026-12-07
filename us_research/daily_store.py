@@ -19,12 +19,16 @@ def connect(path):
         PRIMARY KEY (provider, session, symbol))""")
     db.execute("""CREATE TABLE IF NOT EXISTS completed_batch (
         provider TEXT, session TEXT, rows INTEGER NOT NULL, PRIMARY KEY (provider, session))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS bar_details (
+        provider TEXT, session TEXT, symbol TEXT, vwap REAL, transaction_count INTEGER,
+        PRIMARY KEY (provider, session, symbol))""")
     return db
 
 
 def store(db, provider, rows, complete_on=None):
     """Validate an entire request before publishing it. Do not mix adjustment policies."""
     batch = []
+    details = []
     for row in rows:
         session = date.fromisoformat(row["date"]).isoformat()
         symbol = row["symbol"]
@@ -40,6 +44,13 @@ def store(db, provider, rows, complete_on=None):
                 or high < max(opening,close) or volume < 0
                 or (amount is not None and (not math.isfinite(amount) or amount < 0))):
             raise ValueError(f"Invalid OHLCV or turnover for {symbol} on {session}")
+        vwap, trades = row.get("vwap"), row.get("transaction_count")
+        if vwap is not None and (not isinstance(vwap,(int,float)) or not math.isfinite(vwap) or vwap<=0):
+            raise ValueError("Invalid provider VWAP")
+        if trades is not None and (not isinstance(trades,int) or isinstance(trades,bool) or trades<0):
+            raise ValueError("Invalid provider transaction count")
+        if vwap is not None or trades is not None:
+            details.append((provider,session,symbol,vwap,trades))
         batch.append((provider, session, symbol, *prices, amount, row["adjustment"], row.get("actions"),
                       received.isoformat(), row.get("source_time"), "historical_validated"))
     if not batch or len({row[:3] for row in batch}) != len(batch):
@@ -55,6 +66,7 @@ def store(db, provider, rows, complete_on=None):
             if existing is not None and existing != row[3:11]:
                 raise ValueError(f"Revision differs for {row[2]} on {row[1]}; review in a separate source version")
         db.executemany("INSERT OR IGNORE INTO bars VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", batch)
+        db.executemany("INSERT OR IGNORE INTO bar_details VALUES (?, ?, ?, ?, ?)", details)
         if complete_on is not None:
             db.execute("INSERT INTO completed_batch VALUES (?, ?, ?)", (provider, complete_on, len(batch)))
     return len(batch)

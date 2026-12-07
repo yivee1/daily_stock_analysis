@@ -42,6 +42,7 @@ def adapt(payload, day, received):
         ts = datetime.fromtimestamp(item["t"] / 1000, tz=timezone.utc)
         yield dict(date=day, symbol=item["T"], open=item["o"], high=item["h"], low=item["l"],
                    close=item["c"], volume=item["v"], adjustment="provider_split_adjusted",
+                   vwap=item.get("vw"), transaction_count=item.get("n"),
                    dollar_volume=item["vw"] * item["v"] if item.get("vw") is not None else None,
                    received=received, source_time=ts.isoformat())
 

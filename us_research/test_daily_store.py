@@ -63,3 +63,15 @@ class DailyStoreTest(unittest.TestCase):
         self.assertEqual(retry_delay(1, "40"), 40)
         self.assertEqual(retry_delay(2, "Mon, 07 Dec 2026 00:01:00 GMT", now), 60)
         self.assertEqual(retry_delay(3, "invalid"), 8)
+
+    def test_optional_provider_fields_stay_nullable_without_imputation(self):
+        from contextlib import closing
+        from daily_store import connect
+
+        fixture={"status":"OK","adjusted":True,"resultsCount":2,"results":[
+            {"T":"ONE","o":2,"h":3,"l":1,"c":2,"v":5,"vw":2.1,"n":4,"t":1738339200000},
+            {"T":"TWO","o":2,"h":3,"l":1,"c":2,"v":5,"n":3,"t":1738339200000}]}
+        with closing(connect(":memory:")) as db:
+            store(db,"fixture",adapt(fixture,"2025-01-31","2025-02-01T00:00:00+00:00"))
+            self.assertEqual(db.execute("SELECT symbol,vwap,transaction_count FROM bar_details ORDER BY symbol").fetchall(),
+                             [("ONE",2.1,4),("TWO",None,3)])
