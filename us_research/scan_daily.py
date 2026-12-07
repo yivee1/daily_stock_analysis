@@ -38,6 +38,7 @@ def main():
         quality = scan_input(db,args.provider,latest_days[-250:],args.directory,args.output/"scan-input.csv")
     report = research(args.directory,args.output/"scan-input.csv",date.fromisoformat(latest_days[-1]),
                       directory_date=snapshot)
+    report.update(generated_at=now.isoformat(), provider=args.provider)
     quality.update(scanned=report["bars_as_of"], candidates=len(report["candidates"]),
                    as_of=now.isoformat(), real_time_signal_count=0,
                    data_status="coverage_missing" if not report["bars_as_of"] else "historical_daily_only")
