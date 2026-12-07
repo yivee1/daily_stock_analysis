@@ -10,13 +10,13 @@ from pathlib import Path
 from statistics import mean
 
 
-def research(directory, bars, as_of, cost_bps=10):
+def research(directory, bars, as_of, cost_bps=10, *, directory_date=None):
     if not math.isfinite(cost_bps) or not 0 <= cost_bps < 10000:
         raise ValueError("cost_bps must be in [0, 10000)")
     with directory.open(encoding="utf-8", newline="") as data:
         universe = {
             row["symbol"]: row["name"] for row in csv.DictReader(data)
-            if date.fromisoformat(row["date"]) == as_of
+            if date.fromisoformat(row["date"]) == (directory_date or as_of)
             and re.fullmatch(r"[A-Z][A-Z0-9.\-]*", row["symbol"])
         }
     if not universe:
@@ -73,7 +73,8 @@ def research(directory, bars, as_of, cost_bps=10):
             continue
         day, opening, close = benchmark[index + 1]
         trades.append(dict(date=day.isoformat(), net_return=close * (1-cost) / (opening * (1+cost)) - 1))
-    return dict(date=as_of.isoformat(), universe_size=len(universe),
+    return dict(date=as_of.isoformat(), directory_date=(directory_date or as_of).isoformat(),
+                universe_size=len(universe),
                 bars_as_of=sum(as_of in rows for rows in history.values()),
                 candidates=candidates,
                 backtest=dict(symbol="SPY", strategy="20日均线次日开盘至收盘",
@@ -115,5 +116,8 @@ if __name__ == "__main__":
     parser.add_argument("as_of", type=date.fromisoformat)
     parser.add_argument("output", type=Path)
     parser.add_argument("--cost-bps", type=float, default=10)
+    parser.add_argument("--directory-date", type=date.fromisoformat,
+                        help="Live research directory snapshot date, which can differ from the last bar")
     args = parser.parse_args()
-    write_report(research(args.directory, args.bars, args.as_of, args.cost_bps), args.output)
+    write_report(research(args.directory, args.bars, args.as_of, args.cost_bps,
+                          directory_date=args.directory_date), args.output)
