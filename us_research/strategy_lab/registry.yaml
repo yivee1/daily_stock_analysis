@@ -1,0 +1,22 @@
+{
+  "version": "1.0.0",
+  "market": "US ETF, long-only cash account",
+  "data": "consecutive daily OHLCV, XNYS session calendar",
+  "risk": "historical research only, unlevered allocation in [0,1], no same-close signal fills",
+  "strategies": [
+    {"id": "cash", "version": "1.0.0", "kind": "cash", "period": "benchmark", "params": {}},
+    {"id": "buy_hold", "version": "1.0.0", "kind": "buy_hold", "period": "benchmark", "params": {}},
+    {"id": "sma20", "version": "1.0.0", "kind": "sma", "period": "swing", "params": {"window": 20}},
+    {"id": "breakout20_10", "version": "1.0.0", "kind": "breakout", "period": "swing", "params": {"entry": 20, "exit": 10}},
+    {"id": "reversion20", "version": "1.0.0", "kind": "reversion", "period": "swing", "params": {"window": 20, "entry_z": -1.5}},
+    {"id": "regime_mix", "version": "1.0.0", "kind": "regime_mix", "period": "swing", "params": {"up_trend": 0.5, "up_breakout": 0.5, "down_reversion": 0.25}}
+  ],
+  "warmup": 60,
+  "test_sessions": 60,
+  "fold_sessions": 20,
+  "fee_bps": 2,
+  "half_spread_bps": 3,
+  "slippage_bps": 5,
+  "research_capital": 14241.42,
+  "monthly_system_cost_usd": 0
+}
