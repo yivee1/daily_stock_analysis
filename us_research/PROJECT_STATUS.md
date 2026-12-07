@@ -27,3 +27,9 @@ python -m unittest discover -s us_research -v
 - [DSA](https://github.com/ZhuLinsen/daily_stock_analysis) 保留分析与消息入口。[VectorBT](https://github.com/polakowo/vectorbt) 留作批量回测比较，[OpenBB](https://github.com/OpenBB-finance/OpenBB) 留作连接器扩展，[Qlib](https://github.com/microsoft/qlib) 待点时数据和样本外基线稳定后评估。
 - OpenAI 的 [API Key](https://platform.openai.com/api-keys) 对应私有运行环境的 OPENAI_API_KEY，或仅在运行现有 DSA 时填写 GitHub Actions 同名 Secret。飞书群机器人地址使用 FEISHU_WEBHOOK_URL，公开健康工作流不使用这两个 Secret。OpenAI 按[模型计价](https://platform.openai.com/pricing/)。未增加订阅、付费 API 请求或服务器。
 - 当前可运行的是目录和批量 CSV 研究入口。正式上线前需验证真实行情、未来事件、参考交易计划的历史表现、账户读取、飞书、节假日提前收盘、预算约束与私有输出边界。没有自动交易接口。
+
+## P1 运行记录
+
+- 本机联网端到端导入 11,739 个证券。不完整下载被拒绝，完整下载成功入库。
+- [目录工作流](https://github.com/yivee1/daily_stock_analysis/actions/runs/47829736998) 通过并上传目录覆盖统计。[离线工作流](https://github.com/yivee1/daily_stock_analysis/actions/runs/47829736401) 通过。上述记录对应加入 Tiger 探针前的提交。
+- Tiger 权限探针只调用 SDK 的 get_quote_permission，初始化时关闭设备占用。仅打印已识别权限是否出现在响应中，出现并不表示权限仍有效。探针可运行命令为 `python us_research/tiger_permissions.py /private/path/tiger_openapi_config.properties`。只读接口的合成测试已通过。缺少本地 SDK 与认证文件，真实权限尚未验证。
