@@ -80,7 +80,7 @@ def main():
         if (target/"LATEST_MARKET_RESEARCH.json").exists():
             return
         directory=root/"directory.csv"
-        subprocess.run([sys.executable,str(here/"universe.py"),str(root/"universe.sqlite"),str(directory)],check=True)
+        subprocess.run([sys.executable,str(here/"universe.py"),str(root/"universe.sqlite"),str(directory)],env=dict(os.environ, SSL_CERT_FILE=certifi.where()),check=True)
         with closing(connect(database)) as db:
             count=db.execute("SELECT count(*) FROM completed_batch WHERE provider=?",(PROVIDER,)).fetchone()[0]
         if count<21:

@@ -75,3 +75,10 @@ class DailyStoreTest(unittest.TestCase):
             store(db,"fixture",adapt(fixture,"2025-01-31","2025-02-01T00:00:00+00:00"))
             self.assertEqual(db.execute("SELECT symbol,vwap,transaction_count FROM bar_details ORDER BY symbol").fetchall(),
                              [("ONE",2.1,4),("TWO",None,3)])
+
+    def test_delayed_grouped_response_requires_publication_cutoff(self):
+        fixture={"status":"DELAYED","adjusted":True,"resultsCount":1,"results":[
+            {"T":"ONE","o":2,"h":3,"l":1,"c":2,"v":5,"t":1796695200000}]}
+        with self.assertRaisesRegex(ValueError,"Incomplete"):
+            list(adapt(fixture,"2026-12-07","2026-12-08T01:14:59+00:00"))
+        self.assertEqual(len(list(adapt(fixture,"2026-12-07","2026-12-08T01:15:00+00:00"))),1)

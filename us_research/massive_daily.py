@@ -10,6 +10,7 @@ from pathlib import Path
 from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from zoneinfo import ZoneInfo
 
 from daily_store import connect, sessions, store
 
@@ -34,7 +35,10 @@ def request_day(day, key):
 
 def adapt(payload, day, received):
     bars = payload.get("results")
-    if (payload.get("status") != "OK" or payload.get("adjusted") is not True
+    status = payload.get("status")
+    release = datetime.combine(date.fromisoformat(day), time(20, 15), ZoneInfo("America/New_York"))
+    ready = status == "OK" or (status == "DELAYED" and datetime.fromisoformat(received) >= release)
+    if (not ready or payload.get("adjusted") is not True
             or not isinstance(bars, list) or not bars or payload.get("next_url")
             or payload.get("resultsCount") != len(bars)):
         raise ValueError("Incomplete or unadjusted grouped response")
@@ -98,6 +102,7 @@ def main():
                 try:
                     payload = request_day(day, key)
                     result["returned_rows"] = payload.get("resultsCount")
+                    result["provider_status"] = payload.get("status")
                     received = datetime.now(timezone.utc).isoformat()
                     count = store(db, PROVIDER, adapt(payload, day, received), complete_on=day)
                     result.update(state="committed", stored_rows=count, http_status=200)
