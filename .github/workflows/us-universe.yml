@@ -1,0 +1,58 @@
+name: US listing directory checks
+on:
+  pull_request:
+    paths:
+      - 'us_research/**'
+      - '.github/workflows/us-universe.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '15 17 * * 1-5'
+      timezone: 'America/New_York'
+permissions:
+  contents: read
+concurrency:
+  group: us-directory-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  directory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s us_research -v
+      - name: Fetch public exchange directory
+        run: |
+          mkdir -p runtime report
+          python us_research/universe.py runtime/listings.db runtime/directory.csv
+          python - <<'PY'
+          import csv
+          import json
+          from collections import Counter
+          from pathlib import Path
+
+          with open('runtime/directory.csv', encoding='utf-8', newline='') as stream:
+              listings = list(csv.DictReader(stream))
+          counts = Counter(row['kind'] for row in listings)
+          report = {
+              'date': listings[0]['date'],
+              'listing_count': len(listings),
+              'categories': dict(counts),
+              'sources': sorted({row['source'] for row in listings}),
+              'coverage': '证券目录，未接入行情及账户',
+          }
+          Path('report/directory-health.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+          Path('report/directory-health.md').write_text(
+              f"# 美股证券目录检查\n\n目录日期 {report['date']}，共 {len(listings)} 个标的。\n\n"
+              "未接入行情及账户。本次输出仅用于检查数据源覆盖。\n", encoding='utf-8'
+          )
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: us-directory-health
+          path: report/
+          retention-days: 14
