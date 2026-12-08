@@ -34,7 +34,7 @@ def date_splits(n, first=120, hold=5, embargo=5):
     }
 
 
-def run(database, output):
+def run(database, output, audit=None):
     import numpy as np
     import pandas as pd
     import exchange_calendars as xc
@@ -52,12 +52,12 @@ def run(database, output):
                                         (src,SPEC["cutoff"]))]
         di={d:i for i,d in enumerate(dates)}
         si={s:i for i,s in enumerate(symbols)}
-        prices=np.full((5,len(dates),len(symbols)),np.nan,dtype=np.float64)
-        for date,symbol,o,h,c,v,amount in db.execute(
-            "SELECT session,symbol,open,high,close,volume,dollar_volume FROM bars WHERE provider=? AND session<=?",
+        prices=np.full((6,len(dates),len(symbols)),np.nan,dtype=np.float64)
+        for date,symbol,o,h,c,v,amount,low in db.execute(
+            "SELECT session,symbol,open,high,close,volume,dollar_volume,low FROM bars WHERE provider=? AND session<=?",
             (src,SPEC["cutoff"])):
-            prices[:,di[date],si[symbol]]=(o,h,c,v,np.nan if amount is None else amount)
-    o,h,c,v,amount=prices
+            prices[:,di[date],si[symbol]]=(o,h,c,v,np.nan if amount is None else amount,low)
+    o,h,c,v,amount,low=prices
     spy=si["SPY"]
     sets=date_splits(len(dates))
     xtx=np.eye(len(FEATURES))*.05
@@ -85,7 +85,7 @@ def run(database, output):
         observed=np.isfinite(c[i+1:i+6,idx]).all(axis=0)&np.isfinite(raw)
         bm=c[i+5,spy]/o[i+1,spy]-1
         y=raw-bm
-        blocks[i]=(ranks, raw, observed, bm)
+        blocks[i]=(ranks, raw, observed, bm, idx)
         if i in sets["train"]:
             a,b=ranks[observed],np.clip(y[observed],-.5,.5)
             xtx+=a.T@a/len(b)
@@ -116,7 +116,7 @@ def run(database, output):
     for partition in ("validation","test"):
         runs={}
         for i in sets[partition]:
-            ranks,raw,observed,bm=blocks[i]
+            ranks,raw,observed,bm,idx=blocks[i]
             scores={name:ranks[:,n] for n,name in enumerate(FEATURES)}
             scores["ridge"]=ranks@coef
             selectors={f"{name}_top{n}":np.argsort(-score,kind="stable")[:n]
@@ -124,6 +124,30 @@ def run(database, output):
             selectors["broad_equal_weight"]=np.arange(len(raw))
             runs.setdefault("spy_reset_each_block",[]).append(dict(date=dates[i],missing=0,selected=1,
                 stress_gross=float(bm),observable_gross=float(bm),spy_gross=float(bm)))
+            if audit is not None:
+                for method,selected in {**selectors,"spy_reset_each_block":None}.items():
+                    if method not in {"ridge_top20","momentum20_top20","broad_equal_weight","spy_reset_each_block"}:
+                        continue
+                    indices=idx[selected] if selected is not None else [spy]
+                    for asset in indices:
+                        path=c[i+1:i+6,asset]
+                        opening=o[i+1,asset]
+                        visible=bool(np.isfinite(opening) and np.isfinite(path).all())
+                        known=path[np.isfinite(path)]
+                        mark=float(known[-1]/opening-1) if np.isfinite(opening) and len(known) else None
+                        to_num=lambda x:float(x) if np.isfinite(x) else None
+                        highs=h[i+1:i+6,asset]
+                        lows=low[i+1:i+6,asset]
+                        audit(method,dict(partition=partition,symbol=symbols[asset],signal_day=dates[i],entry_day=dates[i+1],
+                             exit_day=dates[i+5],entry_open=to_num(opening),exit_close=to_num(path[-1]),
+                             visible=visible,mark_only=mark,
+                             missing_days=[dates[i+j+1] for j,price in enumerate(path) if not np.isfinite(price)],
+                             trailing_20d_dollar_volume=float(np.nan_to_num(amount[i-19:i+1,asset],nan=0).mean()),
+                             prior_5d_return=to_num(c[i,asset]/c[i-5,asset]-1),
+                             prior_20d_return=to_num(c[i,asset]/c[i-20,asset]-1),
+                             close_to_prior_high=to_num(c[i,asset]/np.max(h[i-20:i,asset])-1),
+                             mfe=float(np.max(highs)/opening-1) if visible and np.isfinite(highs).all() else None,
+                             mae=float(np.min(lows)/opening-1) if visible and np.isfinite(lows).all() else None))
             for method,selected in selectors.items():
                 slot=raw[selected]
                 clean=observed[selected]
